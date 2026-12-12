@@ -1,0 +1,6 @@
+# Chilled automation development artifacts
+.direnv/
+__pycache__/
+*.pyc
+.ruff_cache/
+result
