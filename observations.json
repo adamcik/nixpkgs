@@ -1,0 +1,60 @@
+{
+  "version": 1,
+  "channels": {
+    "chilled-nixos-26.05": {
+      "upstream": "nixos-26.05",
+      "observations": [
+        {
+          "rev": "9412c2842aee838d1bcee360844529da829c1c21",
+          "first_seen": "2026-12-21T19:14:28.215891Z"
+        }
+      ]
+    },
+    "chilled-nixos-26.05-small": {
+      "upstream": "nixos-26.05-small",
+      "observations": [
+        {
+          "rev": "86747640402e284470f339b6d445e800cdf6aae9",
+          "first_seen": "2026-12-21T19:14:28.380611Z"
+        }
+      ]
+    },
+    "chilled-nixos-26.11": {
+      "upstream": "nixos-26.11",
+      "observations": [
+        {
+          "rev": "1fbe61b5b2777efca71359c92e61e1a638760997",
+          "first_seen": "2026-12-21T19:14:28.545649Z"
+        }
+      ]
+    },
+    "chilled-nixos-26.11-small": {
+      "upstream": "nixos-26.11-small",
+      "observations": [
+        {
+          "rev": "2c5e097bfc2dd98e32503feb5b616a6ad4f132e6",
+          "first_seen": "2026-12-21T19:14:28.781558Z"
+        }
+      ]
+    },
+    "chilled-nixos-unstable": {
+      "upstream": "nixos-unstable",
+      "observations": [
+        {
+          "rev": "23bf3288d87fd6d46b0f2ef6e7050b770839f5d6",
+          "first_seen": "2026-12-21T19:14:29.002997Z"
+        }
+      ]
+    },
+    "chilled-nixos-unstable-small": {
+      "upstream": "nixos-unstable-small",
+      "observations": [
+        {
+          "rev": "60de194ac424df6c3e05d66179667dc3e57ce838",
+          "first_seen": "2026-12-21T19:14:29.177127Z"
+        }
+      ]
+    }
+  },
+  "checked_at": "2026-12-21T19:14:27.222280Z"
+}
