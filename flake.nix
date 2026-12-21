@@ -105,7 +105,7 @@
               pythonEnv
             ];
             text = ''
-              exec python3 ${./chill.py} --channels ${./channels.json} \
+              exec python3 ${./chill.py} \
                 --approved-workflow-trees ${./approved-workflow-trees.json} "$@"
             '';
           };

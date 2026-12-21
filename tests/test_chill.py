@@ -17,7 +17,6 @@ import chill
 _NOW = datetime.datetime(2026, 12, 10, tzinfo=datetime.UTC)
 _DAY = datetime.timedelta(days=1)
 _REPOSITORY = "example/nixpkgs-chilled"
-_CHANNELS = {"chilled-nixos-unstable": "nixos-unstable"}
 _ALL_CHANNELS = {
     f"chilled-{upstream}": upstream
     for upstream in (
@@ -44,7 +43,6 @@ def test_help_needs_no_credentials_or_network(runner: testing.CliRunner) -> None
     assert result.exit_code == 0, result.output
     for option in (
         "--repository",
-        "--channels",
         "--dry-run",
         "--approved-workflow-trees",
     ):
@@ -74,13 +72,13 @@ def test_missing_configuration_is_rejected_before_network_access(
         [
             "--repository",
             _REPOSITORY,
-            "--channels",
+            "--approved-workflow-trees",
             str(tmp_path / "missing.json"),
             "--dry-run",
         ],
     )
     assert result.exit_code == 2, result.output
-    assert "--channels" in result.output
+    assert "--approved-workflow-trees" in result.output
     assert "does not exist" in result.output
 
 
@@ -95,8 +93,8 @@ def test_first_observation_waits_even_when_commit_is_old(api: MemoryGitHub) -> N
 
 def test_api_latency_does_not_count_toward_seven_full_days(api: MemoryGitHub) -> None:
     latency = datetime.timedelta(seconds=30)
-    times = iter((_NOW, _NOW + latency))
-    chill.synchronize(api, _REPOSITORY, _CHANNELS, lambda: next(times))
+    times = iter((_NOW, _NOW + latency, _NOW + latency))
+    chill.synchronize(api, _REPOSITORY, lambda: next(times))
     _run_at(api, _NOW + 7 * _DAY)
     assert _mirror(api) is None
     _run_at(api, _NOW + 7 * _DAY + latency)
@@ -109,7 +107,7 @@ def test_seven_day_boundary_and_unchanged_tip(api: MemoryGitHub) -> None:
     assert _mirror(api) is None
     _run_at(api, _NOW + 7 * _DAY)
     assert _mirror(api) == "a"
-    assert api.events[-2:] == ["save", "publish"]
+    assert api.events[-3:] == ["save", "publish", "publish"]
 
 
 def test_publishes_latest_eligible_not_latest_upstream(api: MemoryGitHub) -> None:
@@ -196,14 +194,14 @@ def test_retry_after_success_does_not_publish_again(api: MemoryGitHub) -> None:
 def test_retry_after_one_of_four_branches_has_published(api: MemoryGitHub) -> None:
     for upstream in _ALL_CHANNELS.values():
         api.heads[chill.UPSTREAM, upstream] = "a"
-    _run_at(api, _NOW, channels=_ALL_CHANNELS)
+    _run_at(api, _NOW)
     api.fail_branch = "chilled-nixos-26.11-small"
     with pytest.raises(RuntimeError, match="interrupted"):
-        _run_at(api, _NOW + 7 * _DAY, channels=_ALL_CHANNELS)
+        _run_at(api, _NOW + 7 * _DAY)
     assert api.ref(_REPOSITORY, "chilled-nixos-26.11") == "a"
     assert _mirror(api) is None
     api.fail_branch = None
-    _run_at(api, _NOW + 7 * _DAY, channels=_ALL_CHANNELS)
+    _run_at(api, _NOW + 7 * _DAY)
     for target in _ALL_CHANNELS:
         assert api.ref(_REPOSITORY, target) == "a"
 
@@ -212,14 +210,13 @@ def test_same_revision_observed_later_on_another_channel_waits_longer(
     api: MemoryGitHub,
 ) -> None:
     _run_at(api, _NOW)
-    channels = {**_CHANNELS, "chilled-nixos-26.11": "nixos-26.11"}
-    api.heads[chill.UPSTREAM, "nixos-26.11"] = "a"
-    _run_at(api, _NOW + _DAY, channels=channels)
-    _run_at(api, _NOW + 7 * _DAY, channels=channels)
+    api.heads[chill.UPSTREAM, "nixos-27.05"] = "a"
+    _run_at(api, _NOW + _DAY)
+    _run_at(api, _NOW + 7 * _DAY)
     assert _mirror(api) == "a"
-    assert api.ref(_REPOSITORY, "chilled-nixos-26.11") is None
-    _run_at(api, _NOW + 8 * _DAY, channels=channels)
-    assert api.ref(_REPOSITORY, "chilled-nixos-26.11") == "a"
+    assert api.ref(_REPOSITORY, "chilled-nixos-27.05") is None
+    _run_at(api, _NOW + 8 * _DAY)
+    assert api.ref(_REPOSITORY, "chilled-nixos-27.05") == "a"
 
 
 def test_dry_run_does_not_save_or_publish(api: MemoryGitHub) -> None:
@@ -246,25 +243,64 @@ def test_future_observation_is_rejected(api: MemoryGitHub) -> None:
         _run_at(api, _NOW + _DAY)
 
 
-def test_retargeting_or_removing_channel_is_rejected(api: MemoryGitHub) -> None:
+def test_retirement_preserves_history_and_does_not_block_active_channels(
+    api: MemoryGitHub,
+) -> None:
+    target = "chilled-nixos-26.05"
+    api.heads[chill.UPSTREAM, "nixos-26.05"] = "a"
     _run_at(api, _NOW)
-    with pytest.raises(ValueError, match="Removing channels"):
-        _run_at(api, _NOW + _DAY, channels={"chilled-nixos-26.11": "nixos-26.11"})
+    api.heads[chill.UPSTREAM, "nixos-26.05"] = "b"
+    api.heads[chill.UPSTREAM, "nixos-unstable"] = "b"
+    _run_at(api, _NOW + 7 * _DAY)
+    assert api.saved is not None
+    before = api.saved.channels[target].model_copy(deep=True)
+    del api.heads[chill.UPSTREAM, "nixos-26.05"]
+    _run_at(api, _NOW + 14 * _DAY)
+    assert _mirror(api) == "b"
+    assert api.ref(_REPOSITORY, target) == "a"
+    assert api.saved.channels[target] == before
 
 
-@pytest.mark.parametrize("target", ["chilled-main", "chilled-state", "master"])
+@pytest.mark.parametrize(
+    "target", ["chilled-main", "chilled-state", "master", "chilled-nixos-26.05"]
+)
 def test_main_and_state_cannot_be_mirrored(api: MemoryGitHub, target: str) -> None:
-    with pytest.raises(ValueError):
-        _run_at(api, _NOW, channels={target: "nixos-unstable"})
+    _run_at(api, _NOW)
+    assert api.saved is not None
+    api.saved.channels[target] = api.saved.channels["chilled-nixos-unstable"]
+    with pytest.raises(ValueError, match="Unexpected journal mapping"):
+        _run_at(api, _NOW + 7 * _DAY)
 
 
-def test_all_four_channels_age_independently(api: MemoryGitHub) -> None:
-    for upstream in _ALL_CHANNELS.values():
+def test_only_supported_channels_are_discovered(api: MemoryGitHub) -> None:
+    expected = {
+        *_ALL_CHANNELS.values(),
+        "nixos-26.05",
+        "nixos-26.05-small",
+        "nixos-27.05",
+        "nixos-27.05-small",
+    }
+    excluded = {
+        "nixos-25.11-small",
+        "nixos-25.11",
+        "nixos-27.06",
+        "nixos-27.5",
+        "nixos-27x05",
+        "nixos-27.05-beta",
+        "nixos-unstable-extra",
+        "release-27.05",
+        "master",
+    }
+    for upstream in expected | excluded:
         api.heads[chill.UPSTREAM, upstream] = "a"
-    _run_at(api, _NOW, channels=_ALL_CHANNELS)
-    _run_at(api, _NOW + 7 * _DAY, channels=_ALL_CHANNELS)
-    for target in _ALL_CHANNELS:
-        assert api.ref(_REPOSITORY, target) == "a"
+    _run_at(api, _NOW)
+    assert api.saved is not None
+    assert set(api.saved.channels) == {f"chilled-{branch}" for branch in expected}
+    _run_at(api, _NOW + 7 * _DAY)
+    for branch in expected | excluded:
+        assert api.ref(_REPOSITORY, f"chilled-{branch}") == (
+            "a" if branch in expected else None
+        )
 
 
 @pytest.mark.parametrize(
@@ -466,11 +502,8 @@ def _run_at(
     now: datetime.datetime,
     *,
     dry_run: bool = False,
-    channels: dict[str, str] | None = None,
 ) -> list[str]:
-    return chill.synchronize(
-        api, _REPOSITORY, channels or _CHANNELS, lambda: now, dry_run=dry_run
-    )
+    return chill.synchronize(api, _REPOSITORY, lambda: now, dry_run=dry_run)
 
 
 def _mirror(api: MemoryGitHub) -> str | None:
@@ -508,7 +541,8 @@ class MemoryGitHub:
 
     def __init__(self) -> None:
         self.heads: dict[tuple[str, str], str] = {
-            (chill.UPSTREAM, "nixos-unstable"): "a"
+            (chill.UPSTREAM, "nixos-unstable"): "a",
+            (chill.UPSTREAM, "nixos-unstable-small"): "a",
         }
         self.is_fork = True
         self.approved = True
@@ -517,6 +551,13 @@ class MemoryGitHub:
         self.history = ["a", "b", "c", "d"]
         self.fail_publication = False
         self.fail_branch: str | None = None
+
+    def upstream_heads(self) -> dict[str, str]:
+        return {
+            branch: sha
+            for (repo, branch), sha in self.heads.items()
+            if repo == chill.UPSTREAM
+        }
 
     def require_fork(self, repository: str) -> None:
         if not self.is_fork:

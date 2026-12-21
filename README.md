@@ -8,15 +8,17 @@ scheduling delays and failures can extend that further.
 | ------------------------------ | --------------------------------------------------------- |
 | `chilled-main`                 | Independent automation; fork's default branch             |
 | `chilled-state`                | Independent observation journal; written by the publisher |
-| `chilled-nixos-26.11`          | `NixOS/nixpkgs:nixos-26.11`                               |
-| `chilled-nixos-26.11-small`    | `NixOS/nixpkgs:nixos-26.11-small`                         |
+| `chilled-nixos-YY.MM`          | `NixOS/nixpkgs:nixos-YY.MM`                               |
+| `chilled-nixos-YY.MM-small`    | `NixOS/nixpkgs:nixos-YY.MM-small`                         |
 | `chilled-nixos-unstable`       | `NixOS/nixpkgs:nixos-unstable`                            |
 | `chilled-nixos-unstable-small` | `NixOS/nixpkgs:nixos-unstable-small`                      |
 
-Use a mirror branch explicitly, never the default automation branch:
+Each run discovers May (`.05`) and November (`.11`) releases from 26.05 onward,
+including their `-small` variants. Each new branch starts its own seven-day warmup. Use
+a concrete mirror branch, never the default automation branch:
 
 ```nix
-inputs.nixpkgs.url = "github:adamcik/nixpkgs/chilled-nixos-26.11";
+inputs.nixpkgs.url = "github:adamcik/nixpkgs/chilled-nixos-26.05";
 ```
 
 Flake lockfiles still pin exact commits. Mirrored commits retain upstream hashes, so
@@ -31,11 +33,13 @@ observations only; no mirror is published before the full seven-day warmup. Dail
 observations can skip intermediate upstream revisions.
 
 The publisher saves observations before changing mirrors. Interrupted runs are safe to
-retry, but publication across four branches is not atomic. Both upstream and mirror
-histories must fast-forward. Unexpected mirrors, missing upstream branches, clock
-rollback, and upstream rewrites stop publication rather than silently resetting policy.
-Do not delete or edit `chilled-state` to recover from errors; review the discrepancy
-first. There is no automated cooldown bypass.
+retry, but publication across branches is not atomic. If a stable branch disappears, the
+publisher preserves its mirror and journal without advancing it. A returning branch must
+continue its previous history. Both upstream and mirror histories must fast-forward.
+Unexpected mirrors, missing unstable branches, clock rollback, and upstream rewrites
+stop publication rather than silently resetting policy. Do not delete or edit
+`chilled-state` to recover from errors; review the discrepancy first. There is no
+automated cooldown bypass.
 
 The destination must be a real fork in `NixOS/nixpkgs`' GitHub network, with
 `chilled-main` as its default branch. GitHub shares Git objects within the network:
@@ -66,7 +70,7 @@ as the map's value. Any workflow change requires new review. The approval file m
 from the trusted automation branch, not upstream.
 
 The daily run reads branch tips, ancestry comparisons, workflow-directory metadata, and
-the small observation journal. It writes one state commit and at most four mirror refs.
+the small observation journal. It writes one state commit and updates eligible mirrors.
 Costs are API requests and runner startup rather than Nixpkgs transfer volume. The
 schedule requires Actions to be enabled on the fork; GitHub may disable scheduled
 workflows after prolonged repository inactivity. Watch run failures and missing daily
@@ -97,10 +101,6 @@ The tests use controlled time and in-memory GitHub storage for promotion rules, 
 scripted HTTP responses for REST request contracts. They do not contact GitHub or
 publish external changes. Live ref publication and GitHub App installation remain
 activation checks, not claims established by local tests.
-
-Stable upgrades require adding the new release's explicit mapping and updating the
-supported-channel allowlist in `chill.py`; existing stable branches are never retargeted
-to a different release.
 
 ## License
 

@@ -22,6 +22,7 @@ import typer
 COOLDOWN = datetime.timedelta(days=7)
 UPSTREAM = "NixOS/nixpkgs"
 STATE_BRANCH = "chilled-state"
+_UNSTABLE = {"nixos-unstable", "nixos-unstable-small"}
 
 app = typer.Typer(add_completion=False, pretty_exceptions_enable=False)
 
@@ -47,6 +48,10 @@ class Journal(pydantic.BaseModel, extra="forbid", strict=True):
 
 class Publisher(typing.Protocol):
     """Repository operations needed to observe channels and advance mirrors."""
+
+    def upstream_heads(self) -> dict[str, str]:
+        """List upstream nixos-* branches and their tip SHAs in one observation."""
+        ...
 
     def require_fork(self, repository: str) -> None:
         """Reject destinations outside the Nixpkgs fork network or without
@@ -92,36 +97,39 @@ class Publisher(typing.Protocol):
 def synchronize(
     api: Publisher,
     repository: str,
-    channels: collections.abc.Mapping[str, str],
     clock: collections.abc.Callable[[], datetime.datetime],
     *,
     dry_run: bool = False,
 ) -> list[str]:
     """Observe, persist, then promote; never infer age from commit timestamps."""
     now = clock()
-    _validate_channels(channels)
     api.require_fork(repository)
+    heads = api.upstream_heads()
+    if missing := _UNSTABLE - heads.keys():
+        raise ValueError(f"Upstream branch disappeared: {sorted(missing)}")
     state_head = api.ref(repository, STATE_BRANCH)
     if state_head is None:
         state = Journal(version=1, channels={}, checked_at=now)
     else:
         state = api.state(repository, state_head).model_copy(deep=True)
-    if set(state.channels) - set(channels):
-        raise ValueError("Removing channels requires an explicit state migration")
     if state.checked_at > now:
         raise ValueError("Clock moved backwards; refusing to publish")
 
     promotions: list[tuple[str, str, str | None]] = []
     summary: list[str] = []
-    for target, upstream in channels.items():
-        head = api.ref(UPSTREAM, upstream)
-        if head is None:
-            raise ValueError(f"Upstream branch disappeared: {upstream}")
+    for target, saved in state.channels.items():
+        if not _supported(saved.upstream) or target != f"chilled-{saved.upstream}":
+            raise ValueError(f"Unexpected journal mapping for {target}")
+        if saved.upstream not in heads:
+            summary.append(f"{target}: upstream absent; preserving mirror and journal")
+
+    for upstream, head in sorted(heads.items()):
+        if not _supported(upstream):
+            continue
+        target = f"chilled-{upstream}"
         channel = state.channels.setdefault(
             target, Channel(upstream=upstream, observations=[])
         )
-        if channel.upstream != upstream:
-            raise ValueError(f"Changing {target}'s upstream requires a state migration")
         observations = channel.observations
         if any(item.first_seen > now for item in observations):
             raise ValueError("Observation lies in the future")
@@ -208,6 +216,16 @@ class GitHub:
                 f"Unreviewed upstream workflow tree {workflow_tree}; "
                 "review its triggers before approving publication"
             )
+
+    def upstream_heads(self) -> dict[str, str]:
+        refs = self.client.rest.git.list_matching_refs(
+            *UPSTREAM.split("/"), "heads/nixos-"
+        )
+        return {
+            entry.ref.removeprefix("refs/heads/"): entry.object_.sha
+            for entry in refs.parsed_data
+            if entry.ref.startswith("refs/heads/nixos-")
+        }
 
     def ref(self, repository: str, branch: str) -> str | None:
         try:
@@ -297,20 +315,11 @@ class GitHub:
             )
 
 
-def _validate_channels(channels: collections.abc.Mapping[str, str]) -> None:
-    allowed = {
-        "nixos-unstable",
-        "nixos-unstable-small",
-        "nixos-26.11",
-        "nixos-26.11-small",
-    }
-    if not channels or any(
-        upstream not in allowed or target != f"chilled-{upstream}"
-        for target, upstream in channels.items()
-    ):
-        raise ValueError(
-            "Only explicitly supported, versioned channel mappings are allowed"
-        )
+def _supported(branch: str) -> bool:
+    if branch in _UNSTABLE:
+        return True
+    release = re.fullmatch(r"nixos-([0-9]{2}\.(?:05|11))(?:-small)?", branch)
+    return release is not None and release[1] >= "26.05"
 
 
 @app.command(help=__doc__)
@@ -318,10 +327,6 @@ def main(
     repository: typing.Annotated[
         str, typer.Option("--repository", help="Destination OWNER/REPO")
     ],
-    channels: typing.Annotated[
-        pathlib.Path,
-        typer.Option("--channels", exists=True, dir_okay=False, readable=True),
-    ] = pathlib.Path("channels.json"),
     dry_run: typing.Annotated[bool, typer.Option("--dry-run")] = False,
     approved_workflow_trees: typing.Annotated[
         pathlib.Path,
@@ -346,7 +351,6 @@ def main(
         summary = synchronize(
             api,
             repository,
-            json.loads(channels.read_text()),
             lambda: datetime.datetime.now(datetime.UTC),
             dry_run=dry_run,
         )
