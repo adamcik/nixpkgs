@@ -1,0 +1,27 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [chilled-main]
+  push:
+    branches: [chilled-main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: adamcik/nix-tooling/actions/verify-actions-lock@main
+      - uses: adamcik/nix-tooling/actions/nix-setup@main
+      - run: nix fmt -- --ci
+      - run: nix flake check
