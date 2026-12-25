@@ -18,7 +18,7 @@ including their `-small` variants. Each new branch starts its own seven-day warm
 a concrete mirror branch, never the default automation branch:
 
 ```nix
-inputs.nixpkgs.url = "github:adamcik/nixpkgs/chilled-nixos-26.05";
+inputs.nixpkgs.url = "github:adamcik/nixpkgs-chilled/chilled-nixos-26.05";
 ```
 
 Flake lockfiles still pin exact commits. Mirrored commits retain upstream hashes, so
